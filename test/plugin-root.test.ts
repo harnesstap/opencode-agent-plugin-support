@@ -1,4 +1,4 @@
-import { cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,7 +18,7 @@ const designDocRel = path.join("innovation-general", "documentation", "design-do
 const temps: string[] = [];
 
 function tmp(): string {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "ocp-root-"));
+  const dir = realpathSync(mkdtempSync(path.join(os.tmpdir(), "ocp-root-")));
   temps.push(dir);
   return dir;
 }

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,7 +18,10 @@ export const AP_MCP_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/mcp.schema
 
 export const symlinksSupported = process.platform !== "win32";
 
-/** Temp dirs and a silenced, inspectable console.warn, cleaned up after every test. */
+/**
+ * Temp dirs and a silenced, inspectable console.warn, cleaned up after every test.
+ * The dirs are symlink-resolved: the macOS temp dir sits behind a `/var` link.
+ */
 export function useTestEnvironment(prefix = "ocp-"): {
   tmp: () => string;
   warnings: () => string[];
@@ -41,7 +44,7 @@ export function useTestEnvironment(prefix = "ocp-"): {
   });
   return {
     tmp: () => {
-      const dir = mkdtempSync(path.join(os.tmpdir(), prefix));
+      const dir = realpathSync(mkdtempSync(path.join(os.tmpdir(), prefix)));
       temps.push(dir);
       return dir;
     },
