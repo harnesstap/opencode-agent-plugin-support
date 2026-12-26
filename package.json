@@ -1,6 +1,6 @@
 {
   "name": "@harnesstap/opencode-agent-plugin-support",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "OpenCode plugin that loads Claude Code plugins and Agent Plugins (agent-plugins.org) packages as native OpenCode skills, commands, agents, MCP servers, instructions, and hooks.",
   "license": "MIT",
   "author": {
