@@ -18,7 +18,7 @@ export type HookRunResult = {
   continue?: boolean;
   systemMessage?: string;
   timedOut: boolean;
-  /** Set when the hook did not start or its output was cut, so there is no verdict to trust. */
+  /** Set when the hook did not start, was killed or its output was cut, so there is no verdict to trust. */
   failure?: string;
 };
 
@@ -165,9 +165,11 @@ export function runHookCommand(
   const exitCode = spawned.status ?? (spawned.signal || spawned.error ? 1 : 0);
   const result = { ...interpretHookResult(exitCode, stdout, stderr), timedOut };
   // An error next to an exit status is only about stdin the hook did not read (EPIPE): the status stands.
-  if (!spawned.error || timedOut || (spawned.status !== null && errorCode !== "ENOBUFS")) return result;
+  if (timedOut || (spawned.status !== null && errorCode !== "ENOBUFS")) return result;
   const failure =
-    errorCode === "ENOBUFS" ? `more than ${MAX_OUTPUT_BYTES / 1024 / 1024} MiB of output` : spawned.error.message;
+    errorCode === "ENOBUFS"
+      ? `more than ${MAX_OUTPUT_BYTES / 1024 / 1024} MiB of output`
+      : (spawned.error?.message ?? `killed by ${spawned.signal}`);
   warnFailure(command, failure);
   return { ...result, failure };
 }

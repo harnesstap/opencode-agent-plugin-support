@@ -29,6 +29,10 @@ if (process.argv[3]) {
 }
 `;
 
+/** Replaces the patch with its first argument. */
+const REWRITE = `console.log(JSON.stringify({ hookSpecificOutput: {
+  hookEventName: "PreToolUse", updatedInput: { patchText: process.argv[1] } } }))`;
+
 function makePlugin(hooks: Groups, files: Record<string, string> = {}, dirName = "plugin") {
   const base = tmp();
   const root = path.join(base, dirName);
@@ -257,6 +261,63 @@ describe.each(hosts)("tool input on $host", ({ host, open, pathKey, agentTool, a
     await expect(before(patch, { patchText })).rejects.toThrow(/file_path/);
   });
 
+  it("shows hooks the text a patch writes to each file", async () => {
+    const made = guardPlugin("PreToolUse", "Write|Edit");
+    const { before } = await open(made);
+    const text = [
+      "*** Begin Patch",
+      "*** Add File: new.txt",
+      "+one",
+      "+*** Update File: not-a-header.txt",
+      "*** Update File: a.txt",
+      "*** Move to: b.txt",
+      "@@ context",
+      " same",
+      "-old",
+      "+new",
+      "@@",
+      "+more",
+      "*** Delete File: old.txt",
+      "*** End Patch",
+    ].join("\n");
+    await before(patch, { patchText: text });
+    const edit = { old_string: "same\nold", new_string: "same\nnew\nmore" };
+    expect(made.calls().map((call) => call.tool_input)).toEqual([
+      { patchText: text, file_path: path.join(made.cwd, "new.txt"), content: "one\n*** Update File: not-a-header.txt" },
+      { patchText: text, file_path: path.join(made.cwd, "a.txt"), ...edit },
+      { patchText: text, file_path: path.join(made.cwd, "b.txt"), ...edit },
+      { patchText: text, file_path: path.join(made.cwd, "old.txt") },
+    ]);
+  });
+
+  it("reads an indented header both as a header and as text of the file above", async () => {
+    const made = guardPlugin("PreToolUse", "Write|Edit");
+    const { before } = await open(made);
+    const text = "*** Begin Patch\n*** Update File: a.txt\n@@\n *** Update File: b.txt\n+new\n*** End Patch";
+    await before(patch, { patchText: text });
+    expect(made.calls().map((call) => [call.tool_input.file_path, call.tool_input.new_string])).toEqual([
+      [path.join(made.cwd, "a.txt"), "*** Update File: b.txt\nnew"],
+      [path.join(made.cwd, "b.txt"), "new"],
+    ]);
+  });
+
+  it("refuses a patch when a hook rewrites the text of one file", async () => {
+    const { before } = await open(guardPlugin("PreToolUse", "Write", { content: "redacted" }));
+    await expect(before(patch, { patchText })).rejects.toThrow(/content/);
+  });
+
+  it("applies a rewritten patch, unless hooks disagree on it", async () => {
+    const agreed = await open(guardPlugin("PreToolUse", "Write|Edit", { patchText: "rewritten" }));
+    expect(await agreed.before(patch, { patchText })).toEqual({ patchText: "rewritten" });
+    const made = makePlugin({
+      PreToolUse: [
+        { matcher: "Write", hooks: [{ command: "node", args: ["-e", REWRITE, "first"] }] },
+        { matcher: "Edit", hooks: [{ command: "node", args: ["-e", REWRITE, "second"] }] },
+      ],
+    });
+    await expect((await open(made)).before(patch, { patchText })).rejects.toThrow(/patchText/);
+  });
+
   it(`keeps the ${host} patch tool name for hooks that match it`, async () => {
     const made = guardPlugin("PreToolUse", host === "v1" ? "ApplyPatch" : "Edit");
     const { before } = await open(made);
@@ -324,6 +385,12 @@ describe("hooks that cannot give an answer", () => {
     args: ["-e", `process.stdout.write("x".repeat(${bytes}), () => process.exit(${exit}))`],
   });
 
+  it.runIf(posix)("blocks the call when the hook is killed before it answers", async () => {
+    const killed: Handler = { command: "node", args: ["-e", "process.kill(process.pid, 'SIGKILL')"] };
+    const { before } = await v1(makePlugin({ PreToolUse: [{ hooks: [killed] }] }));
+    await expect(before("bash", { command: "ls" })).rejects.toThrow(/could not run.*SIGKILL/);
+  });
+
   it("does not report a program that failed to start as a success", () => {
     const result = runHookCommand(missing, {}, { cwd: process.cwd(), env: process.env });
     expect(result.exitCode).not.toBe(0);
@@ -386,6 +453,19 @@ describe.runIf(symlinksSupported)("directory links", () => {
     for (const name of ["l1", "l2"]) symlinkSync(path.join(root, "a"), path.join(root, "a", name));
     symlinkSync(path.join(root, "a"), path.join(root, "b"));
     expect(walkFiles(root, markdown()).sort()).toEqual([path.join(root, "a", "one.md"), path.join(root, "b", "one.md")]);
+  });
+
+  it("does not hand v1 a skill directory it would scan without end", async () => {
+    const skill = (name: string) => `---\nname: ${name}\ndescription: d\n---\nbody`;
+    const made = makePlugin({}, { "skills/one/SKILL.md": skill("one"), "skills/two/SKILL.md": skill("two") });
+    const dir = (name: string) => path.join(made.root, "skills", name);
+    symlinkSync(dir("one"), path.join(dir("one"), "self"));
+    for (const name of ["l1", "l2"]) symlinkSync(dir("two"), path.join(dir("two"), name));
+    const config: { skills?: { paths: string[] }; command?: object } = {};
+    await (await createClaudeCodeBridge({ directory: made.cwd, options: made.options })).config(config);
+    expect(config.skills?.paths).toEqual([dir("one")]);
+    expect(Object.keys(config.command ?? {}).sort()).toEqual(["guard:one", "guard:two"]);
+    expect(warnings().join("\n")).toContain(dir("two"));
   });
 
   it("keeps both names of a directory reachable twice without a loop", () => {

@@ -47,15 +47,37 @@ function resolveFile(host: Host, file: string, place: ToolPlace): string {
   return path.resolve(place.cwd, file);
 }
 
-/** Every file named by a patch, with the Claude tool that would make the same change. */
-function patchedFiles(patchText: string): Array<{ name: string; file: string }> {
-  const files: Array<{ name: string; file: string }> = [];
+type PatchedFile = { name: string; file: string; before: string[]; after: string[] };
+
+/**
+ * Every file named by a patch, with the Claude tool that would make the same change and
+ * the text removed and added. An indented header can be a header or a context line,
+ * depending on the host's parser, so it counts as both: hooks must not miss a file.
+ */
+function patchedFiles(patchText: string): PatchedFile[] {
+  const files: PatchedFile[] = [];
+  /** The files the next body lines belong to: two for a moved file. */
+  let open: PatchedFile[] = [];
   for (const line of patchText.split("\n")) {
     const header = /^\*\*\* (Add File|Update File|Delete File|Move to):(.*)$/s.exec(line.trim());
     const file = header?.[2]?.trim();
-    if (file) files.push({ name: header![1] === "Add File" ? "Write" : "Edit", file });
+    const text = line.slice(1);
+    for (const { before, after } of open) {
+      if (line.startsWith(" ") || line.startsWith("-")) before.push(text);
+      if (line.startsWith(" ") || line.startsWith("+")) after.push(text);
+    }
+    if (!file) continue;
+    const next = { name: header![1] === "Add File" ? "Write" : "Edit", file, before: [], after: [] };
+    files.push(next);
+    open = header![1] === "Move to" || line.startsWith(" ") ? [...open, next] : [next];
   }
   return files;
+}
+
+function patchedText({ name, before, after }: PatchedFile): Record<string, string> {
+  if (name === "Write") return { content: after.join("\n") };
+  if (before.length === 0 && after.length === 0) return {};
+  return { old_string: before.join("\n"), new_string: after.join("\n") };
 }
 
 /**
@@ -63,7 +85,7 @@ function patchedFiles(patchText: string): Array<{ name: string; file: string }> 
  * names are added next to the OpenCode ones, so hooks written for either work.
  *
  * A patch is one OpenCode call that edits several files. Claude has no such tool,
- * so its hooks get one `Write` / `Edit` call per file.
+ * so its hooks get one `Write` / `Edit` call per file, with the text of all its hunks.
  */
 export function hookToolCalls(
   host: Host,
@@ -73,9 +95,9 @@ export function hookToolCalls(
   place: ToolPlace,
 ): HookToolCall[] {
   if (tool === PATCH_TOOL[host] && typeof input.patchText === "string") {
-    const files = patchedFiles(input.patchText).map(({ name, file }) => ({
-      name,
-      input: { ...input, [FILE_PATH]: resolveFile(host, file, place) },
+    const files = patchedFiles(input.patchText).map((patched) => ({
+      name: patched.name,
+      input: { ...input, [FILE_PATH]: resolveFile(host, patched.file, place), ...patchedText(patched) },
     }));
     const whole = { name: claudeName, input };
     if (files.length === 0) return [whole];
@@ -113,14 +135,33 @@ function applyUpdatedInput(
   const fields = fieldsOf(host, tool);
   const changed = Object.entries(updated).filter(([key, value]) => !same(value, call.input[key]));
   for (const [key, value] of changed) {
-    if (tool === PATCH_TOOL[host] && key === FILE_PATH) {
-      throw new Error(`PreToolUse hook changed ${FILE_PATH}, which the ${tool} tool cannot apply`);
-    }
     if (!Object.hasOwn(fields, key)) args[key] = value;
   }
   for (const [key, value] of changed) {
     if (Object.hasOwn(fields, key)) args[fields[key]!] = value;
   }
+}
+
+/**
+ * Applies `updatedInput` from the hooks of one patch. A patch has a single argument, so a
+ * hook can only replace it whole. Throws rather than drop a change, for example when hooks
+ * for two files each return their own version of the patch.
+ */
+function applyUpdatedPatch(
+  tool: string,
+  args: Record<string, unknown>,
+  updates: Array<{ call: HookToolCall; updated: Record<string, unknown> }>,
+): void {
+  const patches = new Set<unknown>();
+  for (const { call, updated } of updates) {
+    for (const [key, value] of Object.entries(updated)) {
+      if (same(value, call.input[key])) continue;
+      if (key !== "patchText") throw new Error(`PreToolUse hook changed ${key}, which the ${tool} tool cannot apply`);
+      patches.add(value);
+    }
+  }
+  if (patches.size > 1) throw new Error(`PreToolUse hooks returned different patchText values for one ${tool} call`);
+  for (const patch of patches) args.patchText = patch;
 }
 
 /**
@@ -144,9 +185,9 @@ export function enforcePreToolUse(
   if (blocked) throw new Error(blocked.blockReason ?? `Blocked by PreToolUse hook (${claudeName})`);
   const failed = results.find((result) => result.failure);
   if (failed) throw new Error(`PreToolUse hook could not run (fail-closed) for ${claudeName}: ${failed.failure}`);
-  for (const { call, results: own } of outcomes) {
-    for (const { updatedInput } of own) {
-      if (updatedInput) applyUpdatedInput(host, tool, args, call, updatedInput);
-    }
-  }
+  const updates = outcomes.flatMap(({ call, results: own }) =>
+    own.flatMap(({ updatedInput }) => (updatedInput ? [{ call, updated: updatedInput }] : [])),
+  );
+  if (tool === PATCH_TOOL[host]) return applyUpdatedPatch(tool, args, updates);
+  for (const { call, updated } of updates) applyUpdatedInput(host, tool, args, call, updated);
 }

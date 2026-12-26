@@ -128,7 +128,7 @@ Claude's `~/.claude/settings.json` is not read.
 Hook commands (`type: "command"` in `hooks.json`) run as **your user**: full environment, project cwd, and a **30s default timeout** (`timeout` in `hooks.json` is seconds). They can run any shell you would.
 
 - **PreToolUse timeout is fail-closed:** if that hook hits the timeout, the tool call is blocked. A hung “deny this command” hook must not fail open.
-- **A PreToolUse hook that cannot run is fail-closed too:** the tool call is blocked when the program cannot be started or writes more than 16 MiB. This is stricter than Claude Code, which carries on. Exit codes other than `2`, including a shell's `127` for an unknown command, do not block, as in Claude Code.
+- **A PreToolUse hook that cannot run is fail-closed too:** the tool call is blocked when the program cannot be started, is killed, or writes more than 16 MiB. This is stricter than Claude Code, which carries on. Exit codes other than `2`, including a shell's `127` for an unknown command, do not block, as in Claude Code.
 - **Environment variables are not written into hook commands.** Hooks inherit the environment, so a shell command reads `$VAR` itself; in `args` it stays literal. Only the plugin variables (`${CLAUDE_PLUGIN_ROOT}` and so on) are expanded.
 - **Environment variables are not expanded in plugin instructions** (`CLAUDE.md`, `AGENTS.md`, `INSTRUCTIONS.md`), which are sent to the model. They are expanded in MCP server settings.
 - **Other hook events** still do not block on timeout or on a hook that cannot run (a warning is logged; OpenCode continues). Exit `2` / JSON `deny` still block where those events support it.
@@ -256,7 +256,7 @@ Skill **ids** stay kebab-case (OpenCode cannot namespace them as `plugin:name`).
 
 v2 built-in tool ids `shell`, `patch`, and `subagent` map to Claude `Bash`, `Edit`, and `Task` for hook matchers.
 
-**Tool input in hooks.** PreToolUse and PostToolUse hooks get Claude's field names (`file_path` as an absolute path, `old_string`, `new_string`, `replace_all`, `glob`, `subagent_type`, `skill`) next to OpenCode's own (`path` or `filePath`, `oldString`, …). `updatedInput` accepts either. OpenCode's patch tools change several files in one call, so `Write` / `Edit` hooks run once per file, with `file_path` and the whole `patchText`; they can block the patch but not change its paths.
+**Tool input in hooks.** PreToolUse and PostToolUse hooks get Claude's field names (`file_path` as an absolute path, `old_string`, `new_string`, `replace_all`, `glob`, `subagent_type`, `skill`) next to OpenCode's own (`path` or `filePath`, `oldString`, …). `updatedInput` accepts either. OpenCode's patch tools change several files in one call, so `Write` / `Edit` hooks run once per file, with `file_path`, the text written to that file (`content`, or `old_string` / `new_string`) and the whole `patchText`. They can block the patch or replace `patchText`; a hook that changes another field, or two hooks that return different patches, block the call.
 
 **Matchers** follow Claude Code: plain names are an exact list (`Write|Edit` or `Write, Edit`), anything else is an unanchored regular expression (`mcp__(a|b)__.*`, `^Notebook`; `Edit.*` also matches `NotebookEdit`). Case is ignored.
 
