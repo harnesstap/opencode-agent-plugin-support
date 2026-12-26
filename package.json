@@ -38,6 +38,7 @@
     "build": "tsc -p tsconfig.json",
     "test": "vitest run",
     "test:watch": "vitest",
+    "typecheck": "tsc -p tsconfig.test.json",
     "prepare": "tsc -p tsconfig.json",
     "prepublishOnly": "npm run build && npm test"
   },

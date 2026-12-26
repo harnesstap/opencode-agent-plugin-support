@@ -4,9 +4,11 @@
 npm install
 npm test
 npm run build
+npm run typecheck   # src and tests
 ```
 
 - `npm test` — Vitest (`test/all.test.ts`, `test/plugin-root.test.ts`, `test/v2-entry.test.ts`, `test/config.test.ts`, `test/agent-plugins.test.ts`, `test/agent-plugins-conformance.test.ts`, `test/v2-agent-plugins.test.ts`). The CLI-symlink test needs `dist/`, which `npm install` builds via `prepare`. New: config parsing / merging / precedence, sources and ids, duplicate names, Agent Plugins manifest, skill, MCP and containment rules (cross-checked with the official schemas through `ajv`), dual manifests, the official conformance fixtures, CLI output. Existing: manifest/path containment, enablement merge, `installed_plugins` v1/v2/v3, foreign-project ranking, relative install paths, plugin-root fallback chain (swept cache + directory marketplace, git clones, relative/object marketplace sources, `strict`), skill dedupe, frontmatter, env expansion, v1/v2 tool-name mapping (including MCP), hook JSON / exit code 2, PreToolUse timeout fail-closed, SessionStart source matchers, fixture component load, v1 config injection, v2 `{ id, setup, server }` entry and mocked `setup(ctx)`, per-plugin load isolation.
+- CI runs build, typecheck and tests on Linux (Node 20, 22, 24) and macOS (Node 24).
 - Live TUI smoke: [test/smoke.md](test/smoke.md). That needs a logged-in `opencode` binary; this environment may not have one.
 
 Vendored fixtures: `test/fixtures/agent-plugins-conformance` (commit `6bfce54` of agentplugins/agent-plugins-conformance, minus its bundled `dist/`) and `test/fixtures/agent-plugins-spec` (1.0.0 and 1.1.0 schemas); each has a `NOTICE.md` with the source commit and licence. To refresh, copy `plugins/*` (manifests, `mcp.json`, skills, symlinks, `probe-workdir`, `bin`) and update the commit in the notice.

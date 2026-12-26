@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, mkdirSync, writeFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -33,7 +33,7 @@ import { matcherHits, toClaudeMcpTool, toClaudeTool, toOpenCodeTool } from "../s
 const temps: string[] = [];
 
 function tmp(): string {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "ocp-"));
+  const dir = realpathSync(mkdtempSync(path.join(os.tmpdir(), "ocp-")));
   temps.push(dir);
   return dir;
 }
@@ -750,7 +750,13 @@ describe("plugin data dir and install-local", () => {
     const previous = process.env.HOME;
     const home = tmp();
     process.env.HOME = home;
-    const stderr = { write: (chunk: string) => (stderr.text += chunk), text: "" };
+    const stderr = {
+      text: "",
+      write: (chunk: string) => {
+        stderr.text += chunk;
+        return true;
+      },
+    };
     const original = process.stderr.write.bind(process.stderr);
     process.stderr.write = stderr.write as typeof process.stderr.write;
     try {

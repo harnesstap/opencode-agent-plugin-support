@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,7 +10,7 @@ const temps: string[] = [];
 const fixtureRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "fixtures/demo-plugin");
 
 function tmp(): string {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "ocp-v2-"));
+  const dir = realpathSync(mkdtempSync(path.join(os.tmpdir(), "ocp-v2-")));
   temps.push(dir);
   return dir;
 }
