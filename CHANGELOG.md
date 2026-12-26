@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.1 - 2026-12-25
 
 Security and correctness fixes for hooks and instructions.
 
