@@ -1,4 +1,5 @@
 import { collectContext, firstBlock, runHookGroups, type HookRunResult } from "./hook-runtime.js";
+import { enforcePreToolUse, hookToolCalls } from "./tool-input.js";
 import { PLUGIN_ID } from "./identity.js";
 import { toV2McpConfig, splitModelRef } from "./inject.js";
 import { error } from "./log.js";
@@ -108,6 +109,10 @@ function claudeToolName(tool: string, servers: string[]): string {
 
 function sessionIdFromEvent(event: MutableRecord): string {
   return String(event.sessionID ?? event.sessionId ?? "");
+}
+
+function inputOf(event: MutableRecord): MutableRecord {
+  return event.input && typeof event.input === "object" ? (event.input as MutableRecord) : {};
 }
 
 function appendToolContext(event: MutableRecord, extra: string[]): void {
@@ -295,53 +300,45 @@ export async function setup(ctx: V2PluginContext, bridge: LoadedBridge): Promise
   });
 
   await ctx.tool?.hook("execute.before", (event) => {
-    const tool = claudeToolName(String(event.tool ?? ""), servers);
-    const input = event.input && typeof event.input === "object" ? (event.input as MutableRecord) : {};
-    const results = runAll(
-      plugins,
-      paths,
-      "PreToolUse",
-      {
-        session_id: sessionIdFromEvent(event),
-        tool_name: tool,
-        tool_input: input,
-        tool_use_id: event.id,
-      },
-      tool,
+    const tool = String(event.tool ?? "");
+    enforcePreToolUse("v2", tool, claudeToolName(tool, servers), inputOf(event), paths, (call) =>
+      runAll(
+        plugins,
+        paths,
+        "PreToolUse",
+        {
+          session_id: sessionIdFromEvent(event),
+          tool_name: call.name,
+          tool_input: call.input,
+          tool_use_id: event.id,
+        },
+        call.name,
+      ),
     );
-    for (const result of results) {
-      if (result.updatedInput && event.input && typeof event.input === "object") {
-        Object.assign(event.input as object, result.updatedInput);
-      }
-    }
-    const timedOut = results.find((result) => result.timedOut);
-    if (timedOut) {
-      throw new Error(`PreToolUse hook timed out (fail-closed) for ${tool}`);
-    }
-    const blocked = firstBlock(results);
-    if (blocked) throw new Error(blocked.blockReason ?? `Blocked by PreToolUse hook (${tool})`);
   });
 
   await ctx.tool?.hook("execute.after", (event) => {
-    const tool = claudeToolName(String(event.tool ?? ""), servers);
+    const tool = String(event.tool ?? "");
     const ev = event.status === "error" ? "PostToolUseFailure" : "PostToolUse";
-    const results = runAll(
-      plugins,
-      paths,
-      ev,
-      {
-        session_id: sessionIdFromEvent(event),
-        tool_name: tool,
-        tool_input: event.input,
-        tool_response:
-          event.status === "completed"
-            ? (event.result as MutableRecord | undefined)?.content
-            : (event.error as MutableRecord | undefined)?.message,
-        tool_use_id: event.id,
-      },
-      tool,
+    const results = hookToolCalls("v2", tool, claudeToolName(tool, servers), inputOf(event), paths).flatMap((call) =>
+      runAll(
+        plugins,
+        paths,
+        ev,
+        {
+          session_id: sessionIdFromEvent(event),
+          tool_name: call.name,
+          tool_input: call.input,
+          tool_response:
+            event.status === "completed"
+              ? (event.result as MutableRecord | undefined)?.content
+              : (event.error as MutableRecord | undefined)?.message,
+          tool_use_id: event.id,
+        },
+        call.name,
+      ),
     );
-    const extra = collectContext(results);
+    const extra = [...new Set(collectContext(results))];
     if (event.status === "completed") appendToolContext(event, extra);
   });
 

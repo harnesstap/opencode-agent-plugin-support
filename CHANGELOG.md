@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+Security and correctness fixes for hooks and instructions.
+
+- **Instructions** no longer expand environment variables. A plugin `CLAUDE.md` that mentions `$SOME_TOKEN` used to send the value to the model.
+- **Tool input:** PreToolUse and PostToolUse hooks get Claude's field names (`file_path`, `old_string`, `subagent_type`, …) next to OpenCode's, and `updatedInput` is mapped back. Hooks that protect files by `file_path` had no effect before. Patch tools run `Write` / `Edit` hooks once per file.
+- **Hook commands** no longer have environment values written into them before the shell parses them. `$VAR` still works in shell commands. **Behavior change:** it is no longer replaced inside single quotes, in `args`, or by `cmd.exe` on Windows (use `%VAR%`).
+- **PreToolUse hooks that cannot run** (program not found, more than 16 MiB of output) now block the tool call instead of letting it through. The output limit was 1 MiB, and exceeding it lost the hook's exit code. Other events log a warning.
+- **Matchers** follow Claude Code: `mcp__(a|b)__.*` and `^Notebook` now match, and `Write, Edit` is a list. **Behavior change:** expressions are no longer anchored, so `Edit.*` also matches `NotebookEdit`.
+- **Links** that loop back to a parent directory in `skills/`, `commands/` or `agents/` no longer load components many times or hang startup.
+
 ## 0.2.0 - 2026-10-12
 
 Config file, multiple plugin sources, and [Agent Plugins](https://github.com/agentplugins/agent-plugins-spec) 1.0.0 support. Without a config file nothing changes from 0.1.1.

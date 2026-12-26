@@ -50,12 +50,19 @@ export function listDir(filePath: string): string[] {
   return fs.readdirSync(filePath);
 }
 
+/**
+ * Files under `root`, following links. A link back to a directory it sits in is skipped;
+ * a directory reachable under two names without such a loop is listed under both.
+ */
 export function walkFiles(root: string, predicate: (filePath: string) => boolean): string[] {
   const out: string[] = [];
   if (!isDirectory(root)) return out;
-  const stack = [root];
+  const stack: Array<{ current: string; above: readonly string[] }> = [{ current: root, above: [] }];
   while (stack.length > 0) {
-    const current = stack.pop()!;
+    const { current, above } = stack.pop()!;
+    const real = fs.realpathSync(current);
+    if (above.includes(real)) continue;
+    const chain = [...above, real];
     for (const name of fs.readdirSync(current)) {
       const next = path.join(current, name);
       let stat;
@@ -64,7 +71,7 @@ export function walkFiles(root: string, predicate: (filePath: string) => boolean
       } catch {
         continue;
       }
-      if (stat.isDirectory()) stack.push(next);
+      if (stat.isDirectory()) stack.push({ current: next, above: chain });
       else if (stat.isFile() && predicate(next)) out.push(next);
     }
   }

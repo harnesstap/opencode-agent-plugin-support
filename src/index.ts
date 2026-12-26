@@ -1,5 +1,6 @@
 import { collectContext, firstBlock, runHookGroups, type HookRunResult } from "./hook-runtime.js";
 import { applyConfigPatch } from "./inject.js";
+import { enforcePreToolUse, hookToolCalls } from "./tool-input.js";
 import { loadBridge, mcpServerIds, type LoadedBridge } from "./runtime.js";
 import { PLUGIN_ID } from "./identity.js";
 import { setup as setupV2, type V2PluginContext } from "./v2.js";
@@ -141,44 +142,45 @@ export async function createClaudeCodeBridge(input: PluginInput) {
       output: { args: Record<string, unknown> },
     ) => {
       const mapped = claudeTool(hookInput.tool, plugins);
-      const results = runAll(
-        plugins,
-        "PreToolUse",
-        {
-          session_id: hookInput.sessionID,
-          tool_name: mapped,
-          tool_input: output.args,
-          tool_use_id: hookInput.callID,
-        },
-        paths,
-        mapped,
+      enforcePreToolUse("v1", hookInput.tool, mapped, output.args ?? {}, paths, (call) =>
+        runAll(
+          plugins,
+          "PreToolUse",
+          {
+            session_id: hookInput.sessionID,
+            tool_name: call.name,
+            tool_input: call.input,
+            tool_use_id: hookInput.callID,
+          },
+          paths,
+          call.name,
+        ),
       );
-      for (const result of results) {
-        if (result.updatedInput) Object.assign(output.args, result.updatedInput);
-      }
-      if (results.some((result) => result.timedOut)) {
-        throw new Error(`PreToolUse hook timed out (fail-closed) for ${mapped}`);
-      }
-      const blocked = firstBlock(results);
-      if (blocked) {
-        throw new Error(blocked.blockReason ?? `Blocked by PreToolUse hook (${mapped})`);
-      }
     },
     "tool.execute.after": async (
       hookInput: { tool: string; sessionID: string; callID: string; args: unknown },
       output: { title: string; output: string; metadata: unknown },
     ) => {
       const mapped = claudeTool(hookInput.tool, plugins);
-      const payload = {
-        session_id: hookInput.sessionID,
-        tool_name: mapped,
-        tool_input: hookInput.args,
-        tool_response: output.output,
-        tool_use_id: hookInput.callID,
-      };
+      const args = hookInput.args && typeof hookInput.args === "object" ? hookInput.args : {};
       const event = looksLikeToolFailure(output) ? "PostToolUseFailure" : "PostToolUse";
-      const results = runAll(plugins, event, payload, paths, mapped);
-      const extra = collectContext(results);
+      const calls = hookToolCalls("v1", hookInput.tool, mapped, args as Record<string, unknown>, paths);
+      const results = calls.flatMap((call) =>
+        runAll(
+          plugins,
+          event,
+          {
+            session_id: hookInput.sessionID,
+            tool_name: call.name,
+            tool_input: call.input,
+            tool_response: output.output,
+            tool_use_id: hookInput.callID,
+          },
+          paths,
+          call.name,
+        ),
+      );
+      const extra = [...new Set(collectContext(results))];
       if (extra.length) output.output = `${output.output}\n\n${extra.join("\n\n")}`;
     },
     "permission.ask": async (
