@@ -103,18 +103,22 @@ export function claudeToolsToOpenCodeMap(tools: string[] | undefined): Record<st
 }
 
 /**
- * Claude matchers are `|`-separated patterns (`Write|Edit`, `Bash`, `*`).
- * Compared against the Claude-style tool name.
+ * Matches like Claude Code: a matcher made of plain names is a list (`Write|Edit`,
+ * `Write, Edit`) of exact names, anything else is one unanchored regular expression.
+ * Unlike Claude Code, case is ignored.
  */
 export function matcherHits(matcher: string | undefined, claudeToolName: string): boolean {
-  if (!matcher || matcher === "*" || matcher === "") return true;
-  const parts = matcher.split("|").map((part) => part.trim()).filter(Boolean);
-  return parts.some((part) => {
-    if (part === "*") return true;
-    try {
-      return new RegExp(`^${part}$`, "i").test(claudeToolName);
-    } catch {
-      return part.toLowerCase() === claudeToolName.toLowerCase();
-    }
-  });
+  if (!matcher || matcher === "*") return true;
+  const listed = (separator: RegExp) =>
+    matcher
+      .split(separator)
+      .map((part) => part.trim())
+      .some((part) => part === "*" || part.toLowerCase() === claudeToolName.toLowerCase());
+  if (/^[\w\s,|-]*$/.test(matcher)) return listed(/[|,]/);
+  try {
+    return new RegExp(matcher.trim().replace(/\s*\|\s*/g, "|"), "i").test(claudeToolName);
+  } catch {
+    // Not a valid expression, for example `Write|*`.
+    return listed(/\|/);
+  }
 }

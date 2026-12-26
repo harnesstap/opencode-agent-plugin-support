@@ -1,6 +1,8 @@
 import type { EnabledPlugin } from "./discover.js";
 import { namespaced } from "./discover.js";
 import { mapClaudeModel } from "./agents.js";
+import { hasEndlessLinks } from "./fs-utils.js";
+import { warn } from "./log.js";
 import {
   ensureArgumentsPlaceholder,
   isSkillModelInvocable,
@@ -113,6 +115,15 @@ function unique(values: string[]): string[] {
   return [...new Set(values)];
 }
 
+/** V1 scans these directories itself, following links, and would hang on looping ones. */
+function scannableSkillPaths(dirs: string[]): string[] {
+  return dirs.filter((dir) => {
+    if (!hasEndlessLinks(dir)) return true;
+    warn(`not listing skill ${dir}: it contains several links that loop back to a parent directory`);
+    return false;
+  });
+}
+
 export function applyConfigPatch(config: Record<string, unknown>, patch: OpenCodeConfigPatch): void {
   const command = (asObject(config.command) ?? {}) as Record<string, OpenCodeCommand>;
   Object.assign(command, patch.command);
@@ -132,12 +143,13 @@ export function applyConfigPatch(config: Record<string, unknown>, patch: OpenCod
   config.instructions = unique([...instructions, ...patch.instructions]);
 
   const skills = config.skills;
+  const skillPaths = scannableSkillPaths(patch.skillPaths);
   if (Array.isArray(skills)) {
-    config.skills = unique([...skills.filter((item): item is string => typeof item === "string"), ...patch.skillPaths]);
+    config.skills = unique([...skills.filter((item): item is string => typeof item === "string"), ...skillPaths]);
   } else {
     const obj = asObject(skills) ?? {};
     const paths = Array.isArray(obj.paths) ? obj.paths.filter((item): item is string => typeof item === "string") : [];
-    obj.paths = unique([...paths, ...patch.skillPaths]);
+    obj.paths = unique([...paths, ...skillPaths]);
     config.skills = obj;
   }
 }

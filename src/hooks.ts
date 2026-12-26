@@ -1,5 +1,5 @@
 import path from "node:path";
-import { expandDeep, type ExpandContext } from "./expand.js";
+import { expandPluginVars, expandShellCommand, type ExpandContext } from "./expand.js";
 import { isFile, JsonParseError, readJsonFile } from "./fs-utils.js";
 import type { FileFilter } from "./safe-path.js";
 import { warn } from "./log.js";
@@ -21,6 +21,34 @@ export type ClaudeHookGroup = {
 };
 
 export type ClaudeHooksConfig = Record<string, ClaudeHookGroup[]>;
+
+/** Claude's exec form: `args` present, the program is started without a shell. */
+export function usesShell(hook: ClaudeHookHandler): boolean {
+  return !Array.isArray(hook.args) || hook.args.length === 0;
+}
+
+/**
+ * Environment variables are never written into the command: hook processes inherit the
+ * environment, so the shell or the program reads them itself.
+ */
+function expandHandler(hook: ClaudeHookHandler, ctx: ExpandContext): ClaudeHookHandler {
+  if (typeof hook.command !== "string") return hook;
+  if (usesShell(hook)) return { ...hook, command: expandShellCommand(hook.command, ctx) };
+  return {
+    ...hook,
+    command: expandPluginVars(hook.command, ctx),
+    args: hook.args!.map((arg) => expandPluginVars(String(arg), ctx)),
+  };
+}
+
+function expandHooks(config: ClaudeHooksConfig, ctx: ExpandContext): ClaudeHooksConfig {
+  return Object.fromEntries(
+    Object.entries(config).map(([event, groups]) => [
+      event,
+      groups.map((group) => ({ ...group, hooks: group.hooks.map((hook) => expandHandler(hook, ctx)) })),
+    ]),
+  );
+}
 
 function asGroups(value: unknown): ClaudeHookGroup[] {
   if (!Array.isArray(value)) return [];
@@ -88,7 +116,7 @@ export function loadHooks(
 ): ClaudeHooksConfig {
   const fromDefault = readHooksFile(path.join(pluginRoot, "hooks", "hooks.json"), accept);
   const declared = manifest.hooks;
-  if (declared === undefined) return expandDeep(fromDefault, ctx);
+  if (declared === undefined) return expandHooks(fromDefault, ctx);
   const pieces = Array.isArray(declared) ? declared : [declared];
   const extras: ClaudeHooksConfig[] = [];
   for (const piece of pieces) {
@@ -102,5 +130,5 @@ export function loadHooks(
     }
     extras.push(parseHooksObject(piece));
   }
-  return expandDeep(mergeHookConfigs(fromDefault, ...extras), ctx);
+  return expandHooks(mergeHookConfigs(fromDefault, ...extras), ctx);
 }

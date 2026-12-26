@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { expandString, type ExpandContext } from "./expand.js";
+import { expandPluginVars, type ExpandContext } from "./expand.js";
 import { isFile } from "./fs-utils.js";
 
 export type LoadedInstructions = {
@@ -29,7 +29,7 @@ export function loadInstructions(
     if (!isFile(filePath)) continue;
     if (options.accept && !options.accept(filePath)) continue;
     files.push(filePath);
-    const body = expandString(fs.readFileSync(filePath, "utf8"), ctx).trim();
+    const body = expandPluginVars(fs.readFileSync(filePath, "utf8"), ctx).trim();
     if (body) {
       texts.push(`# Plugin instructions: ${pluginName} (${name})\n\n${body}`);
     }

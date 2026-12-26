@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
-import type { ClaudeHookGroup, ClaudeHookHandler } from "./hooks.js";
+import { type ClaudeHookGroup, type ClaudeHookHandler, usesShell } from "./hooks.js";
+import { warn } from "./log.js";
 import { matcherHits } from "./tool-names.js";
 
 export type HookStdinPayload = Record<string, unknown>;
@@ -17,6 +18,8 @@ export type HookRunResult = {
   continue?: boolean;
   systemMessage?: string;
   timedOut: boolean;
+  /** Set when the hook did not start, was killed or its output was cut, so there is no verdict to trust. */
+  failure?: string;
 };
 
 export type HookJsonOutput = {
@@ -124,6 +127,18 @@ export type ExecEnv = {
   env: NodeJS.ProcessEnv;
 };
 
+/** Node's 1 MiB default kills a chatty hook before it can exit with a verdict. */
+const MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
+
+const warnedFailures = new Set<string>();
+
+function warnFailure(command: string, failure: string): void {
+  const key = `${command}\0${failure}`;
+  if (warnedFailures.has(key)) return;
+  warnedFailures.add(key);
+  warn(`hook "${command}" could not run: ${failure}`);
+}
+
 export function runHookCommand(
   hook: ClaudeHookHandler,
   stdin: HookStdinPayload,
@@ -132,24 +147,31 @@ export function runHookCommand(
   const command = hook.command ?? "";
   const timeout = typeof hook.timeout === "number" && hook.timeout > 0 ? hook.timeout * 1000 : 30_000;
   const input = JSON.stringify(stdin);
-  const args = Array.isArray(hook.args) ? hook.args.map(String) : [];
-  const useShell = args.length === 0;
-  const spawned = spawnSync(useShell ? command : command, useShell ? [] : args, {
+  const shell = usesShell(hook);
+  const spawned = spawnSync(command, shell ? [] : hook.args!.map(String), {
     cwd: exec.cwd,
     env: exec.env,
     encoding: "utf8",
     input,
     timeout,
-    shell: useShell,
+    shell,
+    maxBuffer: MAX_OUTPUT_BYTES,
     windowsHide: true,
   });
   const stdout = spawned.stdout ?? "";
   const stderr = spawned.stderr ?? "";
-  const timedOut = Boolean(
-    spawned.error && (spawned.error as NodeJS.ErrnoException).code === "ETIMEDOUT",
-  );
-  const exitCode = spawned.status ?? (spawned.signal ? 1 : 0);
-  return { ...interpretHookResult(exitCode, stdout, stderr), timedOut };
+  const errorCode = (spawned.error as NodeJS.ErrnoException | undefined)?.code;
+  const timedOut = errorCode === "ETIMEDOUT";
+  const exitCode = spawned.status ?? (spawned.signal || spawned.error ? 1 : 0);
+  const result = { ...interpretHookResult(exitCode, stdout, stderr), timedOut };
+  // An error next to an exit status is only about stdin the hook did not read (EPIPE): the status stands.
+  if (timedOut || (spawned.status !== null && errorCode !== "ENOBUFS")) return result;
+  const failure =
+    errorCode === "ENOBUFS"
+      ? `more than ${MAX_OUTPUT_BYTES / 1024 / 1024} MiB of output`
+      : (spawned.error?.message ?? `killed by ${spawned.signal}`);
+  warnFailure(command, failure);
+  return { ...result, failure };
 }
 
 export function runHookGroups(

@@ -50,12 +50,26 @@ export function listDir(filePath: string): string[] {
   return fs.readdirSync(filePath);
 }
 
-export function walkFiles(root: string, predicate: (filePath: string) => boolean): string[] {
+/**
+ * Files under `root`, following links. A link back to a directory it sits in is skipped;
+ * a directory reachable under two names without such a loop is listed under both.
+ */
+export function walkFiles(
+  root: string,
+  predicate: (filePath: string) => boolean,
+  onLoop?: (dir: string) => void,
+): string[] {
   const out: string[] = [];
   if (!isDirectory(root)) return out;
-  const stack = [root];
+  const stack: Array<{ current: string; above: readonly string[] }> = [{ current: root, above: [] }];
   while (stack.length > 0) {
-    const current = stack.pop()!;
+    const { current, above } = stack.pop()!;
+    const real = fs.realpathSync(current);
+    if (above.includes(real)) {
+      onLoop?.(current);
+      continue;
+    }
+    const chain = [...above, real];
     for (const name of fs.readdirSync(current)) {
       const next = path.join(current, name);
       let stat;
@@ -64,9 +78,20 @@ export function walkFiles(root: string, predicate: (filePath: string) => boolean
       } catch {
         continue;
       }
-      if (stat.isDirectory()) stack.push(next);
+      if (stat.isDirectory()) stack.push({ current: next, above: chain });
       else if (stat.isFile() && predicate(next)) out.push(next);
     }
   }
   return out;
+}
+
+/**
+ * Whether a walk that follows links without looking for loops would not end in practice.
+ * One looping link only repeats the tree until the system refuses the path (some 32
+ * levels); with two, the number of paths doubles at every level.
+ */
+export function hasEndlessLinks(root: string): boolean {
+  let loops = 0;
+  walkFiles(root, () => false, () => loops++);
+  return loops > 1;
 }
