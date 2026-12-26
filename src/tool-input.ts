@@ -69,7 +69,7 @@ function patchedFiles(patchText: string): PatchedFile[] {
     if (!file) continue;
     const next = { name: header![1] === "Add File" ? "Write" : "Edit", file, before: [], after: [] };
     files.push(next);
-    open = header![1] === "Move to" || line.startsWith(" ") ? [...open, next] : [next];
+    open = header![1] === "Move to" || !line.startsWith("*** ") ? [...open, next] : [next];
   }
   return files;
 }

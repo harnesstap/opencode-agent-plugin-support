@@ -301,6 +301,16 @@ describe.each(hosts)("tool input on $host", ({ host, open, pathKey, agentTool, a
     ]);
   });
 
+  it.each(["\t", "\r", "\u00a0", "  "])("keeps text with the file above a header indented with %j", async (indent) => {
+    const made = guardPlugin("PreToolUse", "Write|Edit");
+    const { before } = await open(made);
+    const text = `*** Begin Patch\n*** Add File: a.txt\n+one\n${indent}*** Add File: b.txt\n+two\n*** End Patch`;
+    await before(patch, { patchText: text });
+    const seen = Object.fromEntries(made.calls().map(({ tool_input: i }) => [path.basename(String(i.file_path)), i.content]));
+    expect(seen["a.txt"]).toMatch(/^one\n[^]*two$/);
+    expect(seen["b.txt"]).toBe("two");
+  });
+
   it("refuses a patch when a hook rewrites the text of one file", async () => {
     const { before } = await open(guardPlugin("PreToolUse", "Write", { content: "redacted" }));
     await expect(before(patch, { patchText })).rejects.toThrow(/content/);
